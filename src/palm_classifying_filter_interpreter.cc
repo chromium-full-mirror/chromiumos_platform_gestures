@@ -36,10 +36,12 @@ PalmClassifyingFilterInterpreter::PalmClassifyingFilterInterpreter(
                                       "Palm Pointing Max Reverse Move Distance",
                                       0.3),
       palm_split_max_distance_(prop_reg, "Palm Split Maximum Distance", 4.0),
-      filter_top_edge_(prop_reg, "Palm Filter Top Edge Enable", false)
+      filter_top_edge_(prop_reg, "Palm Filter Top Edge Enable", false),
+      palm_classification_enable_(prop_reg, "Palm Classification Enable", true)
 {
   InitName();
   requires_metrics_ = true;
+  palm_classification_enable_.SetDelegate(this);
 }
 
 void PalmClassifyingFilterInterpreter::SyncInterpretImpl(
@@ -48,12 +50,16 @@ void PalmClassifyingFilterInterpreter::SyncInterpretImpl(
   const char name[] = "PalmClassifyingFilterInterpreter::SyncInterpretImpl";
   LogHardwareStatePre(name, hwstate);
 
-  FillOriginInfo(hwstate);
-  FillMaxPressureWidthInfo(hwstate);
-  UpdateDistanceInfo(hwstate);
-  UpdatePalmState(hwstate);
-  UpdatePalmFlags(hwstate);
-  FillPrevInfo(hwstate);
+  if (palm_classification_enable_.val_) {
+    FillOriginInfo(hwstate);
+    FillMaxPressureWidthInfo(hwstate);
+    UpdateDistanceInfo(hwstate);
+    UpdatePalmState(hwstate);
+    UpdatePalmFlags(hwstate);
+    FillPrevInfo(hwstate);
+  } else {
+    MarkReportedPalms(hwstate);
+  }
 
   LogHardwareStatePost(name, hwstate);
   if (next_.get())
@@ -326,6 +332,47 @@ void PalmClassifyingFilterInterpreter::UpdatePalmFlags(HardwareState& hwstate) {
         fs->flags |= (GESTURES_FINGER_WARP_X | GESTURES_FINGER_WARP_Y);
       }
     }
+  }
+}
+
+void PalmClassifyingFilterInterpreter::MarkReportedPalms(
+    HardwareState& hwstate) {
+  // Contacts that are already palms stay palms until they lift.
+  RemoveMissingIdsFromSet(&palm_, hwstate);
+  for (short i = 0; i < hwstate.finger_cnt; i++) {
+    FingerState* fs = &hwstate.fingers[i];
+    if (fs->tool_type == FingerState::ToolType::kPalm) {
+      palm_.insert(fs->tracking_id);
+    }
+    if (SetContainsValue(palm_, fs->tracking_id)) {
+      fs->flags |= GESTURES_FINGER_PALM;
+    }
+  }
+}
+
+void PalmClassifyingFilterInterpreter::BoolWasWritten(BoolProperty* prop) {
+  if (prop == &palm_classification_enable_ &&
+      !palm_classification_enable_.val_) {
+    // SyncInterpretImpl doesn't update this state while classification is
+    // disabled, so it would be out of date if classification were enabled
+    // again (for example, a new contact could reuse the tracking ID of a palm
+    // that has lifted). Clear it, so that classification starts from scratch.
+    // If classification was already disabled, the state is already empty.
+    // palm_ is kept, as MarkReportedPalms keeps it up to date.
+    origin_timestamps_.clear();
+    origin_fingerstates_.clear();
+    prev_fingerstates_.clear();
+    max_pressure_.clear();
+    max_width_.clear();
+    distance_positive_[0].clear();
+    distance_positive_[1].clear();
+    distance_negative_[0].clear();
+    distance_negative_[1].clear();
+    large_palm_.clear();
+    non_stationary_palm_.clear();
+    pointing_.clear();
+    was_near_other_fingers_.clear();
+    fingers_not_in_edge_.clear();
   }
 }
 

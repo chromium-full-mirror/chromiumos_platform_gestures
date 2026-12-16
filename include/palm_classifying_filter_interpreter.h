@@ -11,6 +11,7 @@
 #include "include/finger_metrics.h"
 #include "include/gestures.h"
 #include "include/macros.h"
+#include "include/prop_registry.h"
 #include "include/tracer.h"
 
 #ifndef GESTURES_PALM_CLASSIFYING_FILTER_INTERPRETER_H_
@@ -24,7 +25,16 @@ namespace gestures {
 // This interpreter is also used to suppress motion from thumbs in the
 // bottom area of the pad.
 
-class PalmClassifyingFilterInterpreter : public FilterInterpreter {
+class PalmClassifyingFilterInterpreter : public FilterInterpreter,
+                                         public PropertyDelegate {
+  FRIEND_TEST(PalmClassifyingFilterInterpreterHeuristicPalmTest,
+              ClassificationDisabledTest);
+  FRIEND_TEST(PalmClassifyingFilterInterpreterTest,
+              ClassificationDisabledKeepsReportedPalmUntilLiftTest);
+  FRIEND_TEST(PalmClassifyingFilterInterpreterTest,
+              ClassificationReenabledFlagsHeuristicPalmsTest);
+  FRIEND_TEST(PalmClassifyingFilterInterpreterTest,
+              ClassificationReenabledForgetsLiftedPalmTest);
   FRIEND_TEST(PalmClassifyingFilterInterpreterTest, ExternallyMarkedPalmTest);
   FRIEND_TEST(PalmClassifyingFilterInterpreterTest, PalmAtEdgeTest);
   FRIEND_TEST(PalmClassifyingFilterInterpreterTest, PalmReevaluateTest);
@@ -37,7 +47,7 @@ class PalmClassifyingFilterInterpreter : public FilterInterpreter {
   virtual ~PalmClassifyingFilterInterpreter() {}
 
  protected:
-  virtual void SyncInterpretImpl(HardwareState& hwstate, stime_t* timeout);
+  void SyncInterpretImpl(HardwareState& hwstate, stime_t* timeout) override;
 
  private:
   void FillOriginInfo(const HardwareState& hwstate);
@@ -64,6 +74,17 @@ class PalmClassifyingFilterInterpreter : public FilterInterpreter {
 
   // Updates the hwstate based on the local state.
   void UpdatePalmFlags(HardwareState& hwstate);
+
+  // Used instead of the palm classification steps in SyncInterpretImpl when
+  // palm classification is disabled. Marks the contacts that the device
+  // reports as palms. Contacts that are already palms stay palms until they
+  // lift.
+  void MarkReportedPalms(HardwareState& hwstate);
+
+  // Clears the classification state when palm classification is disabled, as
+  // SyncInterpretImpl doesn't keep it up to date while classification is
+  // disabled.
+  void BoolWasWritten(BoolProperty* prop) override;
 
   // Updates the distance travelled for each finger along +- x/y direction.
   void UpdateDistanceInfo(const HardwareState& hwstate);
@@ -168,6 +189,14 @@ class PalmClassifyingFilterInterpreter : public FilterInterpreter {
   DoubleProperty palm_split_max_distance_;
   // Determines whether we look for palms at the top edge of the touchpad.
   BoolProperty filter_top_edge_;
+  // When false, the filter stops classifying contacts as palms from their
+  // pressure, size and position. It also stops flagging possible palms and
+  // suppressing the movement of contacts that might be palms, such as
+  // contacts in the bottom area. It still marks the contacts that the device
+  // reports as palms, and contacts that are already palms stay palms until
+  // they lift. Use this for devices whose contact data doesn't come from
+  // touchpad hardware, where the heuristics only cause false positives.
+  BoolProperty palm_classification_enable_;
 
   DISALLOW_COPY_AND_ASSIGN(PalmClassifyingFilterInterpreter);
 };

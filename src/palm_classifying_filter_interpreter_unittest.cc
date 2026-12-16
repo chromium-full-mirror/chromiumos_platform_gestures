@@ -23,6 +23,27 @@ using std::vector;
 
 namespace gestures {
 
+namespace {
+
+const HardwareProperties kHwprops = {
+  .right = 100,
+  .bottom = 100,
+  .res_x = 1,
+  .res_y = 1,
+  .orientation_minimum = -1,
+  .orientation_maximum = 2,
+  .max_finger_cnt = 5,
+  .max_touch_cnt = 5,
+  .supports_t5r2 = 0,
+  .support_semi_mt = 0,
+  .is_button_pad = 1,
+  .has_wheel = 0,
+  .wheel_is_hi_res = 0,
+  .is_haptic_pad = 0,
+};
+
+}  // namespace
+
 class PalmClassifyingFilterInterpreterTest : public ::testing::Test {};
 
 class PalmClassifyingFilterInterpreterTestInterpreter : public Interpreter {
@@ -184,23 +205,7 @@ TEST(PalmClassifyingFilterInterpreterTest, ExternallyMarkedPalmTest) {
 
 TEST(PalmClassifyingFilterInterpreterTest, StationaryPalmTest) {
   PalmClassifyingFilterInterpreter pci(nullptr, nullptr, nullptr);
-  HardwareProperties hwprops = {
-    .right = 100,
-    .bottom = 100,
-    .res_x = 1,
-    .res_y = 1,
-    .orientation_minimum = -1,
-    .orientation_maximum = 2,
-    .max_finger_cnt = 5,
-    .max_touch_cnt = 5,
-    .supports_t5r2 = 0,
-    .support_semi_mt = 0,
-    .is_button_pad = 1,
-    .has_wheel = 0,
-    .wheel_is_hi_res = 0,
-    .is_haptic_pad = 0,
-  };
-  TestInterpreterWrapper wrapper(&pci, &hwprops);
+  TestInterpreterWrapper wrapper(&pci, &kHwprops);
 
   const float kPr = pci.palm_pressure_.val_ / 2;
 
@@ -241,23 +246,7 @@ TEST(PalmClassifyingFilterInterpreterTest, PalmAtEdgeTest) {
   PalmClassifyingFilterInterpreterTestInterpreter* base_interpreter = nullptr;
   std::unique_ptr<PalmClassifyingFilterInterpreter> pci(
       new PalmClassifyingFilterInterpreter(nullptr, nullptr, nullptr));
-  HardwareProperties hwprops = {
-    .right = 100,
-    .bottom = 100,
-    .res_x = 1,
-    .res_y = 1,
-    .orientation_minimum = -1,
-    .orientation_maximum = 2,
-    .max_finger_cnt = 5,
-    .max_touch_cnt = 5,
-    .supports_t5r2 = 0,
-    .support_semi_mt = 0,
-    .is_button_pad = 1,
-    .has_wheel = 0,
-    .wheel_is_hi_res = 0,
-    .is_haptic_pad = 0,
-  };
-  TestInterpreterWrapper wrapper(pci.get(), &hwprops);
+  TestInterpreterWrapper wrapper(pci.get(), &kHwprops);
 
   const float kBig = pci->palm_pressure_.val_ + 1.0;  // palm pressure
   const float kSml = pci->palm_pressure_.val_ - 1.0;  // small, low pressure
@@ -453,23 +442,7 @@ TEST(PalmClassifyingFilterInterpreterTest, LargeTouchMajorTest) {
   PalmClassifyingFilterInterpreterTestInterpreter* base_interpreter =
       new PalmClassifyingFilterInterpreterTestInterpreter;
   PalmClassifyingFilterInterpreter pci(nullptr, base_interpreter, nullptr);
-  HardwareProperties hwprops = {
-    .right = 100,
-    .bottom = 100,
-    .res_x = 1,
-    .res_y = 1,
-    .orientation_minimum = -1,
-    .orientation_maximum = 2,
-    .max_finger_cnt = 5,
-    .max_touch_cnt = 5,
-    .supports_t5r2 = 0,
-    .support_semi_mt = 0,
-    .is_button_pad = 1,
-    .has_wheel = 0,
-    .wheel_is_hi_res = 0,
-    .is_haptic_pad = 0,
-  };
-  TestInterpreterWrapper wrapper(&pci, &hwprops);
+  TestInterpreterWrapper wrapper(&pci, &kHwprops);
 
   LargeTouchMajorTestInputs inputs[] = {
     { 658.0355, 22.73, 29.1, 29.1, 140.6 },
@@ -709,6 +682,151 @@ TEST(PalmClassifyingFilterInterpreterTest, LargeTouchMajorTest) {
         (GESTURES_FINGER_PALM | GESTURES_FINGER_LARGE_PALM);
     wrapper.SyncInterpret(hs, nullptr);
   }
+}
+
+class PalmClassifyingFilterInterpreterHeuristicPalmTest
+    : public testing::TestWithParam<FingerState> {};
+
+// Each parameter is a contact that the palm heuristics flag while palm
+// classification is enabled.
+TEST_P(PalmClassifyingFilterInterpreterHeuristicPalmTest,
+       ClassificationDisabledTest) {
+  PalmClassifyingFilterInterpreterTestInterpreter* base_interpreter =
+      new PalmClassifyingFilterInterpreterTestInterpreter;
+  PalmClassifyingFilterInterpreter pci(nullptr, base_interpreter, nullptr);
+  TestInterpreterWrapper wrapper(&pci, &kHwprops);
+  pci.palm_classification_enable_.val_ = false;
+  pci.palm_classification_enable_.HandleGesturesPropWritten();
+
+  FingerState fs = GetParam();
+  HardwareState hs = make_hwstate(1.0, 0, 1, 1, &fs);
+  base_interpreter->expected_flags_ = 0;
+  wrapper.SyncInterpret(hs, nullptr);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    PalmClassifyingFilterInterpreter,
+    PalmClassifyingFilterInterpreterHeuristicPalmTest,
+    testing::ValuesIn<FingerState>({
+      // TM, Tm, WM, Wm, Press, Orientation, X, Y, TrID, flags
+      // Pressure at or above Palm Pressure (200)
+      {0, 0, 0, 0, 201, 0, 50, 50, 1, 0},
+      // Touch major at or above Palm Width (21.2)
+      {23, 0, 0, 0, 100, 0, 50, 50, 1, 0},
+      // In the side edge
+      {0, 0, 0, 0, 100, 0, 1, 50, 1, 0},
+      // In the bottom area
+      {0, 0, 0, 0, 100, 0, 50, 99, 1, 0},
+    }));
+
+TEST(PalmClassifyingFilterInterpreterTest,
+     ClassificationDisabledKeepsReportedPalmUntilLiftTest) {
+  PalmClassifyingFilterInterpreterTestInterpreter* base_interpreter =
+      new PalmClassifyingFilterInterpreterTestInterpreter;
+  PalmClassifyingFilterInterpreter pci(nullptr, base_interpreter, nullptr);
+  TestInterpreterWrapper wrapper(&pci, &kHwprops);
+  pci.palm_classification_enable_.val_ = false;
+  pci.palm_classification_enable_.HandleGesturesPropWritten();
+
+  const float kPressure = pci.palm_pressure_.val_ / 2;
+
+  // The contact isn't a palm at first.
+  // TM, Tm, WM, Wm, Press, Orientation, X, Y, TrID, flags
+  FingerState finger = {0, 0, 0, 0, kPressure, 0, 50, 50, 1, 0};
+  HardwareState hs = make_hwstate(1.00, 0, 1, 1, &finger);
+  base_interpreter->expected_flags_ = 0;
+  wrapper.SyncInterpret(hs, nullptr);
+
+  // The device reports the contact as a palm.
+  // TM, Tm, WM, Wm, Press, Orientation, X, Y, TrID, flags, ToolType
+  FingerState reported_palm =
+      {0, 0, 0, 0, kPressure, 0, 50, 50, 1, 0, FingerState::ToolType::kPalm};
+  hs = make_hwstate(1.01, 0, 1, 1, &reported_palm);
+  base_interpreter->expected_flags_ = GESTURES_FINGER_PALM;
+  wrapper.SyncInterpret(hs, nullptr);
+
+  // The device stops reporting the contact as a palm, but it stays a palm
+  // until it lifts.
+  hs = make_hwstate(1.02, 0, 1, 1, &finger);
+  base_interpreter->expected_flags_ = GESTURES_FINGER_PALM;
+  wrapper.SyncInterpret(hs, nullptr);
+
+  // The contact lifts.
+  hs = make_hwstate(1.03, 0, 0, 0, nullptr);
+  wrapper.SyncInterpret(hs, nullptr);
+
+  // A new contact that reuses the tracking ID isn't a palm.
+  // TM, Tm, WM, Wm, Press, Orientation, X, Y, TrID, flags
+  FingerState new_finger = {0, 0, 0, 0, kPressure, 0, 50, 50, 1, 0};
+  hs = make_hwstate(1.04, 0, 1, 1, &new_finger);
+  base_interpreter->expected_flags_ = 0;
+  wrapper.SyncInterpret(hs, nullptr);
+}
+
+TEST(PalmClassifyingFilterInterpreterTest,
+     ClassificationReenabledFlagsHeuristicPalmsTest) {
+  PalmClassifyingFilterInterpreterTestInterpreter* base_interpreter =
+      new PalmClassifyingFilterInterpreterTestInterpreter;
+  PalmClassifyingFilterInterpreter pci(nullptr, base_interpreter, nullptr);
+  TestInterpreterWrapper wrapper(&pci, &kHwprops);
+
+  // TM, Tm, WM, Wm, Press, Orientation, X, Y, TrID, flags
+  FingerState fs = {0, 0, 0, 0, 201, 0, 50, 50, 1, 0};
+
+  // While classification is disabled, the high-pressure contact isn't a palm.
+  pci.palm_classification_enable_.val_ = false;
+  pci.palm_classification_enable_.HandleGesturesPropWritten();
+  HardwareState hs = make_hwstate(1.00, 0, 1, 1, &fs);
+  base_interpreter->expected_flags_ = 0;
+  wrapper.SyncInterpret(hs, nullptr);
+
+  // After classification is enabled again, the same contact is a palm.
+  pci.palm_classification_enable_.val_ = true;
+  pci.palm_classification_enable_.HandleGesturesPropWritten();
+  hs = make_hwstate(1.01, 0, 1, 1, &fs);
+  base_interpreter->expected_flags_ =
+      GESTURES_FINGER_PALM | GESTURES_FINGER_LARGE_PALM;
+  wrapper.SyncInterpret(hs, nullptr);
+}
+
+TEST(PalmClassifyingFilterInterpreterTest,
+     ClassificationReenabledForgetsLiftedPalmTest) {
+  PalmClassifyingFilterInterpreterTestInterpreter* base_interpreter =
+      new PalmClassifyingFilterInterpreterTestInterpreter;
+  PalmClassifyingFilterInterpreter pci(nullptr, base_interpreter, nullptr);
+  TestInterpreterWrapper wrapper(&pci, &kHwprops);
+
+  // While classification is enabled, a high-pressure contact is a palm.
+  // TM, Tm, WM, Wm, Press, Orientation, X, Y, TrID, flags
+  FingerState palm = {0, 0, 0, 0, 201, 0, 50, 50, 1, 0};
+  HardwareState hs = make_hwstate(1.00, 0, 1, 1, &palm);
+  base_interpreter->expected_flags_ =
+      GESTURES_FINGER_PALM | GESTURES_FINGER_LARGE_PALM;
+  wrapper.SyncInterpret(hs, nullptr);
+
+  // After classification is disabled, the palm stays a palm until it lifts,
+  // even though its pressure is now normal.
+  pci.palm_classification_enable_.val_ = false;
+  pci.palm_classification_enable_.HandleGesturesPropWritten();
+  // TM, Tm, WM, Wm, Press, Orientation, X, Y, TrID, flags
+  FingerState light_palm = {0, 0, 0, 0, 100, 0, 50, 50, 1, 0};
+  hs = make_hwstate(1.01, 0, 1, 1, &light_palm);
+  base_interpreter->expected_flags_ = GESTURES_FINGER_PALM;
+  wrapper.SyncInterpret(hs, nullptr);
+
+  // The palm lifts.
+  hs = make_hwstate(1.02, 0, 0, 0, nullptr);
+  wrapper.SyncInterpret(hs, nullptr);
+
+  // After classification is enabled again, a new contact that reuses the
+  // palm's tracking ID isn't a palm.
+  pci.palm_classification_enable_.val_ = true;
+  pci.palm_classification_enable_.HandleGesturesPropWritten();
+  // TM, Tm, WM, Wm, Press, Orientation, X, Y, TrID, flags
+  FingerState finger = {0, 0, 0, 0, 100, 0, 50, 50, 1, 0};
+  hs = make_hwstate(1.03, 0, 1, 1, &finger);
+  base_interpreter->expected_flags_ = 0;
+  wrapper.SyncInterpret(hs, nullptr);
 }
 
 }  // namespace gestures
